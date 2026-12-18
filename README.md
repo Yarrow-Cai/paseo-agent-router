@@ -27,25 +27,44 @@ paseo plugin install /absolute/path/to/paseo-agent-router
 paseo plugin reload agent-router
 ```
 
-## 配置(环境变量,需在启动 daemon 的环境里设置)
+## 配置
+
+在 **Settings → Plugins → Agent router** 的设置页(齿轮)里填写并保存:
+
+| 设置 | 默认 | 说明 |
+|---|---|---|
+| Account ID | - | Cloudflare 账户 ID,必填 |
+| API token | - | Cloudflare API token,需要 Workers AI Read 权限 |
+| Decision model | `clef-flash` | 或 `clef`(上下文更长,贵约 6 倍) |
+| Auto-route when router/task metadata is present | 开 | 关闭后只保留 `recommend_agent` 工具,创建智能体时不改写 provider |
+| Minimum confidence (0–1) | `0.5` | 低于此置信度不改写 |
+| Timeout (ms) | `4000` | 模型调用硬上限,超时即回退。Paseo 自己的钩子上限是 30 秒 |
+| Max task characters | `6000` | 发给模型的任务描述截断长度 |
+| Candidates (JSON) | `[]` | 候选智能体列表,至少配一个才会路由 |
+
+### 候选智能体
+
+```json
+[
+  { "id": "claude", "provider": "claude", "description": "架构设计、疑难调试、代码审查" },
+  { "id": "codex",  "provider": "codex",  "description": "按明确需求写功能、补测试、批量机械修改" }
+]
+```
+
+- `provider` 是 Paseo 的 provider id(可在 Settings → Providers 或 `paseo provider ls` 里看)
+- `model` 可选;不写就用该 provider 的默认模型
+- `description` 是模型了解各智能体的唯一依据,写得越具体越准
+- 写进候选的 provider 应该是你实际已启用的;默认是空列表,不会推荐你没有的 provider
+
+### 环境变量(可选,设置页留空时生效)
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_AUTH_TOKEN` | - | 必填(也可用 `AGENT_ROUTER_CF_*`) |
-| `AGENT_ROUTER_MODEL` | `clef-flash` | 或 `clef`(上下文更长,贵约 6 倍) |
-| `AGENT_ROUTER_TIMEOUT_MS` | `4000` | 模型调用硬上限,超时即回退。Paseo 自己的钩子上限是 30 秒 |
+| `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_AUTH_TOKEN` | - | 也可用 `AGENT_ROUTER_CF_*` |
+| `AGENT_ROUTER_MODEL` | `clef-flash` | 或 `clef` |
+| `AGENT_ROUTER_TIMEOUT_MS` | `4000` | 模型调用硬上限 |
 | `AGENT_ROUTER_MIN_CONFIDENCE` | `0.5` | 低于此置信度不改写 |
-| `AGENT_ROUTER_CONFIG` | 内置三个示例 | 候选智能体 JSON,见下 |
-
-```json
-{ "candidates": [
-    { "id": "big",   "provider": "claude", "model": "claude-opus-5-5",   "description": "架构设计、疑难调试" },
-    { "id": "small", "provider": "codex",  "description": "按明确需求写功能、补测试、批量机械修改" } ],
-  "default": "small" }
-```
-
-`description` 是模型了解各智能体的唯一依据,写得越具体越准。
-内置的 claude / codex / opencode 三个候选只是示例,请按你实际的分工改。
+| `AGENT_ROUTER_CONFIG` | 内置三个示例 | 候选智能体 JSON 文件路径 |
 
 ## 保证
 

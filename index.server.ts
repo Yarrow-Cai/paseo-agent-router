@@ -2,6 +2,7 @@ import { z } from "zod";
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { loadConfig } from "./server/config";
 import { routeTask, type RouteResult } from "./server/router";
+import { routerSettings } from "./shared/settings";
 
 /** Metadata keys a caller may set when creating an agent through the SDK, CLI or MCP. */
 export const TASK_KEY = "router/task";
@@ -22,25 +23,37 @@ function describe(result: RouteResult): string {
   return `No confident recommendation (${result.reason}). Choose yourself.${fb}`;
 }
 
-const recommendAgent = defineAgentTool({
-  name: "recommend_agent",
-  description:
-    "Before delegating a subtask, get a fast recommendation for which coding agent provider should " +
-    "do it. Returns a provider id and confidence, or says no confident recommendation exists. " +
-    "The result is advice: you decide.",
-  input: z.object({
-    task: z.string().min(1).describe("The subtask you are about to delegate, in a few sentences"),
-  }),
-  async execute({ task }, { signal }) {
-    const result = await routeTask(task, loadConfig(), { signal });
-    return {
-      text: describe(result),
-      structuredContent: JSON.parse(JSON.stringify(result)) as Record<string, unknown>,
-    };
-  },
-});
-
 export default function contribute(server: PluginServerContext) {
+  const settings = server.registerSettings(routerSettings);
+
+  const readConfig = async () => {
+    try {
+      const current = await settings.read();
+      if (current.status === "ready") return loadConfig(process.env, current.values);
+    } catch (error) {
+      console.warn(`[agent-router] cannot read settings: ${String(error)}`);
+    }
+    return loadConfig(process.env);
+  };
+
+  const recommendAgent = defineAgentTool({
+    name: "recommend_agent",
+    description:
+      "Before delegating a subtask, get a fast recommendation for which coding agent provider should " +
+      "do it. Returns a provider id and confidence, or says no confident recommendation exists. " +
+      "The result is advice: you decide.",
+    input: z.object({
+      task: z.string().min(1).describe("The subtask you are about to delegate, in a few sentences"),
+    }),
+    async execute({ task }, { signal }) {
+      const result = await routeTask(task, await readConfig(), { signal });
+      return {
+        text: describe(result),
+        structuredContent: JSON.parse(JSON.stringify(result)) as Record<string, unknown>,
+      };
+    },
+  });
+
   // 1. Tool for orchestrator agents. Skipped for background helper agents.
   server.addHook("agent.open.before", async ({ request }) => {
     if (request.background) return;
@@ -55,7 +68,10 @@ export default function contribute(server: PluginServerContext) {
     if (typeof task !== "string" || task.trim() === "") return;
     if (request.metadata?.[OPT_OUT_KEY] === false) return;
 
-    const result = await routeTask(task, loadConfig(), { signal: ctx?.signal });
+    const config = await readConfig();
+    if (!config.autoRoute) return;
+
+    const result = await routeTask(task, config, { signal: ctx?.signal });
     const decision = {
       source: result.source,
       provider: result.candidate?.provider ?? null,

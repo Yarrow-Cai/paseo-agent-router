@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "./server/config";
 import { DEFAULT_CANDIDATES, routeTask, type RouterConfig } from "./server/router";
+import { routerSettings } from "./shared/settings";
 
 const cfg = (over: Partial<RouterConfig> = {}): RouterConfig => ({
   accountId: "acct",
@@ -10,6 +11,7 @@ const cfg = (over: Partial<RouterConfig> = {}): RouterConfig => ({
   defaultCandidateId: "claude",
   minConfidence: 0.5,
   timeoutMs: 200,
+  autoRoute: true,
   maxTaskChars: 50,
   baseUrl: "https://example.test",
   ...over,
@@ -99,5 +101,29 @@ describe("loadConfig", () => {
   it("reads env overrides", () => {
     const c = loadConfig({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_AUTH_TOKEN: "b", AGENT_ROUTER_TIMEOUT_MS: "1500", AGENT_ROUTER_MODEL: "clef" });
     expect([c.accountId, c.authToken, c.timeoutMs, c.model]).toEqual(["a", "b", 1500, "clef"]);
+  });
+  it("uses persisted plugin settings over env", () => {
+    const saved = routerSettings.schema.parse({
+      accountId: "acct-s",
+      authToken: "tok-s",
+      model: "clef",
+      minConfidence: 0.8,
+      timeoutMs: 6000,
+      maxTaskChars: 1000,
+      autoRoute: false,
+      candidates: [{ id: "kimi", provider: "kimi", description: "fast" }],
+    });
+    const c = loadConfig({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_AUTH_TOKEN: "b" }, saved);
+    expect([c.accountId, c.authToken, c.model, c.minConfidence, c.timeoutMs, c.maxTaskChars, c.autoRoute]).toEqual([
+      "acct-s", "tok-s", "clef", 0.8, 6000, 1000, false,
+    ]);
+    expect(c.candidates.map((x) => x.provider)).toEqual(["kimi"]);
+    expect(c.defaultCandidateId).toBe("kimi");
+  });
+  it("falls back to env credentials when saved fields are blank", () => {
+    const saved = routerSettings.schema.parse({ candidates: [{ id: "x", provider: "claude", description: "d" }] });
+    const c = loadConfig({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_AUTH_TOKEN: "b" }, saved);
+    expect([c.accountId, c.authToken]).toEqual(["a", "b"]);
+    expect(c.candidates.map((x) => x.provider)).toEqual(["claude"]);
   });
 });

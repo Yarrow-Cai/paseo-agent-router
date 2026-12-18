@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
-import { DEFAULT_CANDIDATES, type Candidate, type RouterConfig } from "./router";
+import { DEFAULT_CANDIDATES, type Candidate } from "../shared/settings";
+import type { RouterSettings } from "../shared/settings";
+import type { RouterConfig } from "./router";
 
 function num(value: string | undefined, fallback: number): number {
   const n = value === undefined ? NaN : Number(value);
@@ -34,19 +36,24 @@ function readCandidates(path: string | undefined): {
   }
 }
 
-/** Read on every call so `paseo plugin reload agent-router` picks up edits. */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): RouterConfig {
-  const { candidates, defaultCandidateId } = readCandidates(env.AGENT_ROUTER_CONFIG);
+/**
+ * Build the routing config from persisted plugin settings.
+ * Without saved settings (or for blank credentials) the AGENT_ROUTER_* /
+ * CLOUDFLARE_* environment variables keep working as an override.
+ */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, saved?: RouterSettings): RouterConfig {
+  const fromEnv = readCandidates(env.AGENT_ROUTER_CONFIG);
+  const candidates = saved ? saved.candidates : fromEnv.candidates;
   return {
-    accountId: env.AGENT_ROUTER_CF_ACCOUNT_ID ?? env.CLOUDFLARE_ACCOUNT_ID,
-    authToken: env.AGENT_ROUTER_CF_TOKEN ?? env.CLOUDFLARE_AUTH_TOKEN,
-    model: env.AGENT_ROUTER_MODEL === "clef" ? "clef" : "clef-flash",
+    accountId: saved?.accountId || env.AGENT_ROUTER_CF_ACCOUNT_ID || env.CLOUDFLARE_ACCOUNT_ID,
+    authToken: saved?.authToken || env.AGENT_ROUTER_CF_TOKEN || env.CLOUDFLARE_AUTH_TOKEN,
+    model: saved ? saved.model : env.AGENT_ROUTER_MODEL === "clef" ? "clef" : "clef-flash",
+    autoRoute: saved ? saved.autoRoute : true,
     candidates,
-    defaultCandidateId,
-    minConfidence: num(env.AGENT_ROUTER_MIN_CONFIDENCE, 0.5),
-    // Keep well below Paseo's 30 s hook limit: a slow model must never stall agent creation.
-    timeoutMs: num(env.AGENT_ROUTER_TIMEOUT_MS, 4000),
-    maxTaskChars: num(env.AGENT_ROUTER_MAX_TASK_CHARS, 6000),
+    defaultCandidateId: saved ? candidates[0]?.id : fromEnv.defaultCandidateId,
+    minConfidence: saved ? saved.minConfidence : num(env.AGENT_ROUTER_MIN_CONFIDENCE, 0.5),
+    timeoutMs: saved ? saved.timeoutMs : num(env.AGENT_ROUTER_TIMEOUT_MS, 4000),
+    maxTaskChars: saved ? saved.maxTaskChars : num(env.AGENT_ROUTER_MAX_TASK_CHARS, 6000),
     baseUrl: env.AGENT_ROUTER_BASE_URL ?? "https://api.cloudflare.com",
   };
 }

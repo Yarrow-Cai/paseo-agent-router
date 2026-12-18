@@ -1,11 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import contribute, { DECISION_KEY, TASK_KEY } from "./index.server";
+import { DEFAULT_CANDIDATES, routerSettings, type RouterSettings } from "./shared/settings";
 
 type Handler = (payload: any, ctx?: any) => Promise<any>;
 
-function setup() {
+function setup(overrides: Partial<RouterSettings> = {}) {
   const hooks = new Map<string, Handler>();
-  contribute({ addHook: (name: string, h: Handler) => (hooks.set(name, h), () => {}) } as never);
+  const values = routerSettings.schema.parse({ candidates: DEFAULT_CANDIDATES, ...overrides });
+  contribute({
+    addHook: (name: string, h: Handler) => (hooks.set(name, h), () => {}),
+    registerSettings: () => ({
+      read: async () => ({ status: "ready", values, revision: "rev-1" }),
+      subscribe: () => () => {},
+    }),
+  } as never);
   return hooks;
 }
 
@@ -50,6 +58,16 @@ describe("agent.create.before", () => {
     expect(out.config.provider).toBe("claude");
     expect(out.config.model).toBe("opus");
     expect(out.metadata[DECISION_KEY].source).toBe("fallback");
+  });
+
+  it("does nothing when auto-route is disabled in settings", async () => {
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "a"); vi.stubEnv("CLOUDFLARE_AUTH_TOKEN", "b");
+    const f = vi.fn(); vi.stubGlobal("fetch", f);
+    const out = await setup({ autoRoute: false }).get("agent.create.before")!({
+      request: baseRequest({ [TASK_KEY]: "write unit tests" }),
+    });
+    expect(out).toBeUndefined();
+    expect(f).not.toHaveBeenCalled();
   });
 
   it("does not throw or hang when fetch dies", async () => {

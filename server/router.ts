@@ -6,16 +6,9 @@
  * resolves to `{ source: "fallback" }` so callers can keep their original behaviour.
  */
 
-export interface Candidate {
-  /** Short stable id used as the option key sent to the model, e.g. "claude". */
-  id: string;
-  /** Paseo provider string, e.g. "claude" or "codex/gpt-5.5". */
-  provider: string;
-  /** Optional model; when omitted the provider default is used. */
-  model?: string;
-  /** What this agent is good at. This text is the only thing the model knows about it. */
-  description: string;
-}
+import { DEFAULT_CANDIDATES, type Candidate } from "../shared/settings";
+export type { Candidate };
+export { DEFAULT_CANDIDATES };
 
 export interface RouterConfig {
   accountId?: string;
@@ -29,6 +22,8 @@ export interface RouterConfig {
   minConfidence: number;
   /** Hard wall-clock budget for the whole model call. */
   timeoutMs: number;
+  /** When false, the create hook leaves provider selection to the caller. */
+  autoRoute: boolean;
   /** Task text is truncated to this many characters before sending. */
   maxTaskChars: number;
   /** Override for tests / gateways. */
@@ -52,27 +47,6 @@ export type RouteResult =
     };
 
 const OTHER = "other";
-
-export const DEFAULT_CANDIDATES: Candidate[] = [
-  {
-    id: "claude",
-    provider: "claude",
-    description:
-      "Complex reasoning: architecture and design, large refactors, debugging subtle or cross-cutting bugs, code review.",
-  },
-  {
-    id: "codex",
-    provider: "codex",
-    description:
-      "Well-specified implementation: building a feature from clear requirements, writing tests, mechanical changes across many files.",
-  },
-  {
-    id: "opencode",
-    provider: "opencode",
-    description:
-      "Small quick jobs: simple edits, one-off scripts, renames, formatting, documentation tweaks.",
-  },
-];
 
 export function buildRequestBody(task: string, cfg: RouterConfig) {
   const criteria: Record<string, string> = {};
@@ -156,7 +130,7 @@ export async function routeTask(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(buildRequestBody(task, cfg)),
-      signal: controller.signal,
+      signal: controller.signal as RequestInit["signal"],
     });
     if (!response.ok) return fallback(`HTTP ${response.status}`);
     const answer = parseChoice(await response.json(), "agent");
