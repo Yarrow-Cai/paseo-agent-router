@@ -220,6 +220,29 @@ describe("loadConfig with Paseo agentProfiles", () => {
     expect(loadConfig(env, saved).candidates.map((x) => x.id)).toEqual(DEFAULT_CANDIDATES.map((x) => x.id));
   });
 
+  it("uses only the text after 【路由】 as the judge-facing description, keeping the rest for humans", () => {
+    const saved = routerSettings.schema.parse({ paseoProfileIds: ["agent_profile_route_1"] });
+    const c = loadConfig(env, saved, [{
+      id: "agent_profile_route_1",
+      name: "Neon",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      notes: "【能力】61.5 #7｜【价格】订阅｜【稳定度】官方｜【路由】最高难度攻坚：架构设计、疑难问题。",
+    }]);
+    expect(c.candidates[0].description).toBe("Neon: 最高难度攻坚：架构设计、疑难问题。");
+  });
+
+  it("falls back to the whole notes when no 【路由】 marker is present", () => {
+    const saved = routerSettings.schema.parse({ paseoProfileIds: ["agent_profile_route_2"] });
+    const c = loadConfig(env, saved, [{
+      id: "agent_profile_route_2",
+      name: "M4",
+      provider: "codebuddy-code",
+      notes: "日常开发主力",
+    }]);
+    expect(c.candidates[0].description).toBe("M4: 日常开发主力");
+  });
+
   it("accepts profiles passed in from the Paseo config RPC", () => {
     const profiles = profilesFromConfig({
       daemon: {

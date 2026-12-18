@@ -74,8 +74,23 @@ function profileCandidateId(id: string, index: number): string {
   return raw.replace(/^agent_profile_/, "").slice(0, 32);
 }
 
+/**
+ * Notes may carry a 【路由】 marker: everything after it is the concise description sent to the
+ * judge model, while the rest of the notes (ability / price / stability) stays human-facing.
+ * Long structured notes dilute the judge's confidence, so the marker keeps criteria short.
+ */
+export const ROUTE_MARKER = "【路由】";
+
+export function candidateDescription(name: string, notes: string | undefined): string {
+  const raw = notes?.trim() ?? "";
+  const marker = raw.indexOf(ROUTE_MARKER);
+  const route = marker >= 0 ? raw.slice(marker + ROUTE_MARKER.length).trim() : "";
+  const body = route || raw;
+  return (body ? `${name}: ${body}` : name).slice(0, 500);
+}
+
 function toCandidate(profile: PaseoProfileListEntry, index: number): Candidate {
-  const description = (profile.notes ? `${profile.name}: ${profile.notes}` : profile.name).slice(0, 500);
+  const description = candidateDescription(profile.name, profile.notes);
   const model = profile.model?.slice(0, 200);
   return {
     id: profileCandidateId(profile.id, index),
