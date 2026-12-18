@@ -1,6 +1,6 @@
 # agent-router(Paseo 插件)
 
-用 Cloudflare 的决策模型 Clef(默认 `clef-flash`)为编排任务挑选子智能体。
+用决策模型为编排任务挑选子智能体。支持两种模型厂商：Cloudflare Workers AI (Clef，默认) 和 TypeSafe jev (System One)。
 
 ## 两种用法
 
@@ -33,28 +33,27 @@ paseo plugin reload agent-router
 
 | 设置 | 默认 | 说明 |
 |---|---|---|
-| Account ID | - | Cloudflare 账户 ID,必填 |
-| API token | - | Cloudflare API token,需要 Workers AI Read 权限 |
-| Decision model | `clef-flash` | 或 `clef`(上下文更长,贵约 6 倍) |
+| Judge model vendor | `cloudflare` | `cloudflare` (Workers AI Clef) 或 `typesafe` (jev / System One) |
+| Cloudflare Account ID / API token | - | 选 Cloudflare 时使用；token 需要 Workers AI Read 权限 |
+| Decision model | `clef-flash` | Cloudflare 用，或 `clef`(上下文更长,贵约 6 倍) |
+| TypeSafe API key / Jev model | - / `jev-latest` | 选 TypeSafe 时使用；发送到 `api.typesafe.ai/v1/systemone` |
 | Auto-route when router/task metadata is present | 开 | 关闭后只保留 `recommend_agent` 工具,创建智能体时不改写 provider |
 | Minimum confidence (0–1) | `0.5` | 低于此置信度不改写 |
 | Timeout (ms) | `4000` | 模型调用硬上限,超时即回退。Paseo 自己的钩子上限是 30 秒 |
 | Max task characters | `6000` | 发给模型的任务描述截断长度 |
-| Candidates (JSON) | `[]` | 候选智能体列表,至少配一个才会路由 |
+| 候选模型（从 Paseo 导入） | - | 设置页列出 Paseo 的 agent profiles，勾选最多 8 个作为候选 |
 
-### 候选智能体
+### 候选模型与界面
 
-```json
-[
-  { "id": "claude", "provider": "claude", "description": "架构设计、疑难调试、代码审查" },
-  { "id": "codex",  "provider": "codex",  "description": "按明确需求写功能、补测试、批量机械修改" }
-]
-```
+设置页直接列出 Paseo 的 agent profiles（来自 Paseo 配置接口 `config.get()`，读不到时回退读 `~/.paseo/config.json`）：名称、provider/model、notes，勾选即导入，不再手写 JSON 或 profile id。每个档案变成一条候选，`provider`/`model` 取档案值，`description` 为 `名称: notes`，因此同一 provider 下的不同模型也能区分路由。界面中英双语，跟随 Paseo 语言。
 
-- `provider` 是 Paseo 的 provider id(可在 Settings → Providers 或 `paseo provider ls` 里看)
-- `model` 可选;不写就用该 provider 的默认模型
-- `description` 是模型了解各智能体的唯一依据,写得越具体越准
-- 写进候选的 provider 应该是你实际已启用的;默认是空列表,不会推荐你没有的 provider
+### 决策模型厂商接口
+
+两家厂商使用同一套 jev 风格的类型化决策契约：请求发送 `state` + `questions`（`choice` / `score` / `noul`），返回带概率和置信度的答案。新增厂商只需在 `server/providers.ts` 增加一个分支。
+
+### 语言
+
+设置界面通过 Paseo 插件翻译接口提供 `en` / `zh` / `zh-TW` 文案，跟随应用语言自动切换。
 
 ### 环境变量(可选,设置页留空时生效)
 
@@ -64,7 +63,10 @@ paseo plugin reload agent-router
 | `AGENT_ROUTER_MODEL` | `clef-flash` | 或 `clef` |
 | `AGENT_ROUTER_TIMEOUT_MS` | `4000` | 模型调用硬上限 |
 | `AGENT_ROUTER_MIN_CONFIDENCE` | `0.5` | 低于此置信度不改写 |
-| `AGENT_ROUTER_CONFIG` | 内置三个示例 | 候选智能体 JSON 文件路径 |
+| `AGENT_ROUTER_PROVIDER` | `cloudflare` | 或 `typesafe` |
+| `TYPESAFE_API_KEY` / `AGENT_ROUTER_TYPESAFE_API_KEY` | - | TypeSafe jev API key |
+| `AGENT_ROUTER_TYPESAFE_MODEL` | `jev-latest` | Jev 模型名 |
+| `AGENT_ROUTER_CONFIG` | 内置三个示例 | 候选智能体 JSON 文件路径（仅后备） |
 
 ## 保证
 

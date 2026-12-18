@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadConfig } from "./server/config";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig, profilesFromConfig } from "./server/config";
 import { DEFAULT_CANDIDATES, routeTask, type RouterConfig } from "./server/router";
 import { routerSettings } from "./shared/settings";
 
 const cfg = (over: Partial<RouterConfig> = {}): RouterConfig => ({
+  provider: "cloudflare",
   accountId: "acct",
   authToken: "tok",
   model: "clef-flash",
@@ -14,6 +18,7 @@ const cfg = (over: Partial<RouterConfig> = {}): RouterConfig => ({
   autoRoute: true,
   maxTaskChars: 50,
   baseUrl: "https://example.test",
+  typesafeBaseUrl: "https://typesafe.example.test",
   ...over,
 });
 
@@ -55,6 +60,40 @@ describe("routeTask", () => {
     expect(r.source).toBe("model");
   });
 
+  it("talks the jev / TypeSafe System One contract when typesafe is selected", async () => {
+    const fetchImpl = ok({
+      answers: {
+        agent: {
+          type: "choice",
+          choice: "opencode",
+          probabilities: { claude: 0.05, codex: 0.1, opencode: 0.8, other: 0.05 },
+        },
+      },
+    });
+    const r = await routeTask("t", cfg({
+      provider: "typesafe",
+      typesafeApiKey: "ts-key",
+      typesafeModel: "jev-latest",
+      minConfidence: 0.5,
+    }), { fetchImpl });
+    expect(r.source).toBe("model");
+    expect(r.candidate?.provider).toBe("opencode");
+    // confidence was computed from the distribution (0.8 → (0.8 - 0.25) / 0.75)
+    expect(r.source === "model" && r.confidence).toBeCloseTo(0.7333, 3);
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://typesafe.example.test/v1/systemone");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer ts-key");
+    const body = JSON.parse(init.body as string);
+    expect(body.model).toBe("jev-latest");
+    expect(body.questions.agent.type).toBe("choice");
+  });
+
+  it("does not call the network when the selected provider has no credentials", async () => {
+    const fetchImpl = ok(answer("codex", 1));
+    expect((await routeTask("t", cfg({ provider: "typesafe", typesafeApiKey: "" }), { fetchImpl })).source).toBe("fallback");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["low confidence", ok(answer("codex", 0.3))],
     ["model picked other", ok(answer("other", 0.9))],
@@ -93,14 +132,25 @@ describe("routeTask", () => {
 
 describe("loadConfig", () => {
   it("defaults to a 4s timeout, well under Paseo's 30s hook limit", () => {
-    const c = loadConfig({});
+    const c = loadConfig({ PASEO_HOME: "/nonexistent-paseo-home" });
     expect(c.timeoutMs).toBe(4000);
     expect(c.model).toBe("clef-flash");
+    expect(c.provider).toBe("cloudflare");
     expect(c.candidates.length).toBeGreaterThan(0);
   });
   it("reads env overrides", () => {
-    const c = loadConfig({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_AUTH_TOKEN: "b", AGENT_ROUTER_TIMEOUT_MS: "1500", AGENT_ROUTER_MODEL: "clef" });
-    expect([c.accountId, c.authToken, c.timeoutMs, c.model]).toEqual(["a", "b", 1500, "clef"]);
+    const c = loadConfig({
+      CLOUDFLARE_ACCOUNT_ID: "a",
+      CLOUDFLARE_AUTH_TOKEN: "b",
+      AGENT_ROUTER_TIMEOUT_MS: "1500",
+      AGENT_ROUTER_MODEL: "clef",
+      AGENT_ROUTER_PROVIDER: "typesafe",
+      TYPESAFE_API_KEY: "ts",
+      AGENT_ROUTER_TYPESAFE_MODEL: "jev-latest",
+    });
+    expect([c.accountId, c.authToken, c.timeoutMs, c.model, c.provider, c.typesafeApiKey, c.typesafeModel]).toEqual([
+      "a", "b", 1500, "clef", "typesafe", "ts", "jev-latest",
+    ]);
   });
   it("uses persisted plugin settings over env", () => {
     const saved = routerSettings.schema.parse({
@@ -111,19 +161,75 @@ describe("loadConfig", () => {
       timeoutMs: 6000,
       maxTaskChars: 1000,
       autoRoute: false,
-      candidates: [{ id: "kimi", provider: "kimi", description: "fast" }],
     });
-    const c = loadConfig({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_AUTH_TOKEN: "b" }, saved);
+    const c = loadConfig({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_AUTH_TOKEN: "b", PASEO_HOME: "/nonexistent-paseo-home" }, saved);
     expect([c.accountId, c.authToken, c.model, c.minConfidence, c.timeoutMs, c.maxTaskChars, c.autoRoute]).toEqual([
       "acct-s", "tok-s", "clef", 0.8, 6000, 1000, false,
     ]);
-    expect(c.candidates.map((x) => x.provider)).toEqual(["kimi"]);
-    expect(c.defaultCandidateId).toBe("kimi");
+    expect(c.candidates.map((x) => x.id)).toEqual(DEFAULT_CANDIDATES.map((x) => x.id));
+    expect(c.defaultCandidateId).toBe(DEFAULT_CANDIDATES[0].id);
+  });
+  it("uses persisted jev provider settings and their env fallback", () => {
+    const saved = routerSettings.schema.parse({
+      judgeProvider: "typesafe",
+      typesafeModel: "jev-2.0",
+    });
+    const c = loadConfig({ TYPESAFE_API_KEY: "ts-env", PASEO_HOME: "/nonexistent-paseo-home" }, saved);
+    expect([c.provider, c.typesafeApiKey, c.typesafeModel]).toEqual(["typesafe", "ts-env", "jev-2.0"]);
   });
   it("falls back to env credentials when saved fields are blank", () => {
-    const saved = routerSettings.schema.parse({ candidates: [{ id: "x", provider: "claude", description: "d" }] });
-    const c = loadConfig({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_AUTH_TOKEN: "b" }, saved);
+    const saved = routerSettings.schema.parse({});
+    const c = loadConfig({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_AUTH_TOKEN: "b", PASEO_HOME: "/nonexistent-paseo-home" }, saved);
     expect([c.accountId, c.authToken]).toEqual(["a", "b"]);
-    expect(c.candidates.map((x) => x.provider)).toEqual(["claude"]);
+    expect(c.candidates.map((x) => x.provider)).toEqual(["claude", "codex", "opencode"]);
+  });
+});
+
+describe("loadConfig with Paseo agentProfiles", () => {
+  const home = mkdtempSync(join(tmpdir(), "paseo-home-"));
+  writeFileSync(
+    join(home, "config.json"),
+    JSON.stringify({
+      daemon: {
+        agentProfiles: [
+          { id: "agent_profile_aaa_111", name: "A Model", provider: "pi", model: "cpa/auto-pro", notes: "good coder" },
+          { id: "agent_profile_bbb_222", name: "B Model", provider: "pi", model: "deepseek/deepseek-flash" },
+          { id: "agent_profile_ccc_333", name: "C Model", provider: "kimi", model: "kimi-code/kimi-for-coding", notes: "x" },
+        ],
+      },
+    }),
+  );
+  const env = { PASEO_HOME: home };
+
+  it("builds candidates from the ticked profiles, in order, distinguishing provider + model", () => {
+    const saved = routerSettings.schema.parse({ paseoProfileIds: ["agent_profile_bbb_222", "agent_profile_aaa_111"] });
+    const c = loadConfig(env, saved);
+    expect(c.candidates).toEqual([
+      { id: "bbb_222", provider: "pi", model: "deepseek/deepseek-flash", description: "B Model" },
+      { id: "aaa_111", provider: "pi", model: "cpa/auto-pro", description: "A Model: good coder" },
+    ]);
+  });
+
+  it("falls back to default candidates when no profile ids are selected", () => {
+    const c = loadConfig(env, routerSettings.schema.parse({}));
+    expect(c.candidates.map((x) => x.id)).toEqual(DEFAULT_CANDIDATES.map((x) => x.id));
+  });
+
+  it("skips missing profile ids and falls back when none match", () => {
+    const saved = routerSettings.schema.parse({ paseoProfileIds: ["agent_profile_missing"] });
+    expect(loadConfig(env, saved).candidates.map((x) => x.id)).toEqual(DEFAULT_CANDIDATES.map((x) => x.id));
+  });
+
+  it("accepts profiles passed in from the Paseo config RPC", () => {
+    const profiles = profilesFromConfig({
+      daemon: {
+        agentProfiles: [{ id: "agent_profile_rpc_1", name: "RPC Model", provider: "pi", model: "cpa/auto-pro", notes: "from rpc" }],
+      },
+    });
+    const saved = routerSettings.schema.parse({ paseoProfileIds: ["agent_profile_rpc_1"] });
+    const c = loadConfig({ PASEO_HOME: "/nonexistent-paseo-home" }, saved, profiles.map((p) => ({
+      id: String(p.id), name: String(p.name), provider: String(p.provider), model: String(p.model), notes: String(p.notes),
+    })));
+    expect(c.candidates[0]).toMatchObject({ id: "rpc_1", provider: "pi", model: "cpa/auto-pro" });
   });
 });

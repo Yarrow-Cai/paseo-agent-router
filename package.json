@@ -1,7 +1,7 @@
 {
   "name": "agent-router",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "files": [
     "paseo-plugin.json",
@@ -29,7 +29,7 @@
     "vitest": "^3.0.0",
     "zod": "^4.0.0"
   },
-  "description": "Recommends which coding agent provider should handle a subtask using a Cloudflare Workers AI decision model.",
+  "description": "Recommends which coding agent provider or model should handle a subtask using a typized-decision judge model (Cloudflare Clef or TypeSafe jev).",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Yarrow-Cai/paseo-agent-router.git"
