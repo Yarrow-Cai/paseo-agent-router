@@ -12,7 +12,6 @@ const cfg = (over: Partial<RouterConfig> = {}): RouterConfig => ({
   authToken: "tok",
   model: "clef-flash",
   candidates: DEFAULT_CANDIDATES,
-  defaultCandidateId: "claude",
   minConfidence: 0.5,
   timeoutMs: 200,
   autoRoute: true,
@@ -46,7 +45,8 @@ describe("routeTask", () => {
     const fetchImpl = ok(answer("codex", 0.82));
     const r = await routeTask("x".repeat(500), cfg(), { fetchImpl });
     expect(r.source).toBe("model");
-    expect(r.candidate?.provider).toBe("codex");
+    if (r.source !== "model") throw new Error("expected model");
+    expect(r.candidate.provider).toBe("codex");
     const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://example.test/client/v4/accounts/acct/ai/run/@cf/cloudflare/clef-flash");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok");
@@ -77,9 +77,10 @@ describe("routeTask", () => {
       minConfidence: 0.5,
     }), { fetchImpl });
     expect(r.source).toBe("model");
-    expect(r.candidate?.provider).toBe("opencode");
+    if (r.source !== "model") throw new Error("expected model");
+    expect(r.candidate.provider).toBe("opencode");
     // confidence was computed from the distribution (0.8 → (0.8 - 0.25) / 0.75)
-    expect(r.source === "model" && r.confidence).toBeCloseTo(0.7333, 3);
+    expect(r.confidence).toBeCloseTo(0.7333, 3);
     const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://typesafe.example.test/v1/systemone");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer ts-key");
@@ -104,7 +105,7 @@ describe("routeTask", () => {
   ])("falls back on %s, never throws", async (_name, fetchImpl) => {
     const r = await routeTask("t", cfg(), { fetchImpl });
     expect(r.source).toBe("fallback");
-    expect(r.candidate?.id).toBe("claude"); // configured default
+    expect(r).not.toHaveProperty("candidate"); // the caller's model chooses for itself
   });
 
   it("falls back at the timeout instead of hanging", async () => {
@@ -166,8 +167,7 @@ describe("loadConfig", () => {
     expect([c.accountId, c.authToken, c.model, c.minConfidence, c.timeoutMs, c.maxTaskChars, c.autoRoute]).toEqual([
       "acct-s", "tok-s", "clef", 0.8, 6000, 1000, false,
     ]);
-    expect(c.candidates.map((x) => x.id)).toEqual(DEFAULT_CANDIDATES.map((x) => x.id));
-    expect(c.defaultCandidateId).toBe(DEFAULT_CANDIDATES[0].id);
+    expect(c.candidates).toEqual([]); // saved settings without ticked profiles: nobody is recommended
   });
   it("uses persisted jev provider settings and their env fallback", () => {
     const saved = routerSettings.schema.parse({
@@ -177,11 +177,11 @@ describe("loadConfig", () => {
     const c = loadConfig({ TYPESAFE_API_KEY: "ts-env", PASEO_HOME: "/nonexistent-paseo-home" }, saved);
     expect([c.provider, c.typesafeApiKey, c.typesafeModel]).toEqual(["typesafe", "ts-env", "jev-2.0"]);
   });
-  it("falls back to env credentials when saved fields are blank", () => {
+  it("falls back to env credentials when saved fields are blank and keeps candidates empty", () => {
     const saved = routerSettings.schema.parse({});
     const c = loadConfig({ CLOUDFLARE_ACCOUNT_ID: "a", CLOUDFLARE_AUTH_TOKEN: "b", PASEO_HOME: "/nonexistent-paseo-home" }, saved);
     expect([c.accountId, c.authToken]).toEqual(["a", "b"]);
-    expect(c.candidates.map((x) => x.provider)).toEqual(["claude", "codex", "opencode"]);
+    expect(c.candidates).toEqual([]);
   });
 });
 
@@ -210,14 +210,14 @@ describe("loadConfig with Paseo agentProfiles", () => {
     ]);
   });
 
-  it("falls back to default candidates when no profile ids are selected", () => {
+  it("stays empty when no profile ids are selected (caller chooses for itself)", () => {
     const c = loadConfig(env, routerSettings.schema.parse({}));
-    expect(c.candidates.map((x) => x.id)).toEqual(DEFAULT_CANDIDATES.map((x) => x.id));
+    expect(c.candidates).toEqual([]);
   });
 
-  it("skips missing profile ids and falls back when none match", () => {
+  it("skips missing profile ids and stays empty when none match", () => {
     const saved = routerSettings.schema.parse({ paseoProfileIds: ["agent_profile_missing"] });
-    expect(loadConfig(env, saved).candidates.map((x) => x.id)).toEqual(DEFAULT_CANDIDATES.map((x) => x.id));
+    expect(loadConfig(env, saved).candidates).toEqual([]);
   });
 
   it("uses only the text after 【路由】 as the judge-facing description, keeping the rest for humans", () => {

@@ -32,8 +32,6 @@ export interface RouterConfig {
   typesafeApiKey?: string;
   typesafeModel?: string;
   candidates: Candidate[];
-  /** Used when the model is unsure or unavailable. Must be a candidate id. */
-  defaultCandidateId?: string;
   /** Below this model confidence the result is a fallback. 0..1. */
   minConfidence: number;
   /** Hard wall-clock budget for the whole model call. */
@@ -59,8 +57,7 @@ export type RouteResult =
     }
   | {
       source: "fallback";
-      /** The default candidate, if one is configured. Callers may ignore it. */
-      candidate?: Candidate;
+      /** No candidate fits (or the judge is unavailable): the caller's model chooses for itself. */
       reason: string;
       latencyMs: number;
     };
@@ -108,10 +105,8 @@ export async function routeTask(
   options: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<RouteResult> {
   const started = Date.now();
-  const fallbackCandidate = cfg.candidates.find((c) => c.id === cfg.defaultCandidateId);
   const fallback = (reason: string): RouteResult => ({
     source: "fallback",
-    candidate: fallbackCandidate,
     reason,
     latencyMs: Date.now() - started,
   });

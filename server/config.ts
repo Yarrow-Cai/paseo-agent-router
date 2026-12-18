@@ -126,14 +126,11 @@ export function readPaseoProfiles(
   return profilesToCandidates(readPaseoProfileListFromFile(env), selectedIds);
 }
 
-function readCandidates(path: string | undefined): {
-  candidates: Candidate[];
-  defaultCandidateId?: string;
-} {
-  if (!path) return { candidates: DEFAULT_CANDIDATES };
+function readCandidates(path: string | undefined): Candidate[] {
+  if (!path) return DEFAULT_CANDIDATES;
   try {
     const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
-    const obj = (raw ?? {}) as { candidates?: unknown; default?: unknown };
+    const obj = (raw ?? {}) as { candidates?: unknown };
     const list = Array.isArray(obj.candidates) ? obj.candidates : [];
     const candidates = list.filter(
       (c): c is Candidate =>
@@ -143,14 +140,11 @@ function readCandidates(path: string | undefined): {
         typeof (c as Candidate).provider === "string" &&
         typeof (c as Candidate).description === "string",
     );
-    if (candidates.length === 0) return { candidates: DEFAULT_CANDIDATES };
-    return {
-      candidates,
-      defaultCandidateId: typeof obj.default === "string" ? obj.default : undefined,
-    };
+    if (candidates.length === 0) return DEFAULT_CANDIDATES;
+    return candidates;
   } catch (error) {
     console.warn(`[agent-router] cannot read ${path}: ${String(error)}; using defaults`);
-    return { candidates: DEFAULT_CANDIDATES };
+    return DEFAULT_CANDIDATES;
   }
 }
 
@@ -165,12 +159,11 @@ export function loadConfig(
   paseoProfiles?: PaseoProfileListEntry[],
 ): RouterConfig {
   const fromEnv = readCandidates(env.AGENT_ROUTER_CONFIG);
-  const selectedIds = saved?.paseoProfileIds ?? [];
-  const candidates =
-    selectedIds.length > 0
-      ? profilesToCandidates(paseoProfiles ?? readPaseoProfileListFromFile(env), selectedIds)
-      : [];
-  const resolvedCandidates = candidates.length > 0 ? candidates : fromEnv.candidates;
+  // With saved settings the ticked Paseo profiles are the only candidate source: if none are
+  // selected/available, candidates stay empty and routing falls back to "caller chooses itself".
+  const resolvedCandidates = saved
+    ? profilesToCandidates(paseoProfiles ?? readPaseoProfileListFromFile(env), saved.paseoProfileIds)
+    : fromEnv;
   return {
     provider: saved?.judgeProvider ?? (env.AGENT_ROUTER_PROVIDER === "typesafe" ? "typesafe" : "cloudflare"),
     accountId: saved?.accountId || env.AGENT_ROUTER_CF_ACCOUNT_ID || env.CLOUDFLARE_ACCOUNT_ID,
@@ -180,7 +173,6 @@ export function loadConfig(
     typesafeModel: saved?.typesafeModel || env.AGENT_ROUTER_TYPESAFE_MODEL || "jev-latest",
     autoRoute: saved ? saved.autoRoute : true,
     candidates: resolvedCandidates,
-    defaultCandidateId: saved ? resolvedCandidates[0]?.id : fromEnv.defaultCandidateId,
     minConfidence: saved ? saved.minConfidence : num(env.AGENT_ROUTER_MIN_CONFIDENCE, 0.5),
     timeoutMs: saved ? saved.timeoutMs : num(env.AGENT_ROUTER_TIMEOUT_MS, 4000),
     maxTaskChars: saved ? saved.maxTaskChars : num(env.AGENT_ROUTER_MAX_TASK_CHARS, 6000),

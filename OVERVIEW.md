@@ -41,4 +41,4 @@ Supported on desktop, web, iOS, and Android clients with a Paseo daemon running 
 - Requires a Cloudflare account and Workers AI access; usage may be subject to Cloudflare pricing and rate limits.
 - Only recommends from the candidates you configure. It does not detect which Paseo providers are installed or enabled.
 - The task description and candidate descriptions are the only input to the model, so recommendation quality depends on how specific those descriptions are.
-- If no candidates are configured, the plugin does nothing.
+- If no candidates are configured (or none are ticked), the plugin does nothing: it returns no recommendation and the caller's model chooses for itself.

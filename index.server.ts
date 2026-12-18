@@ -51,8 +51,7 @@ function describe(result: RouteResult): string {
       result.candidate.model ? `/${result.candidate.model}` : ""
     } (confidence ${result.confidence.toFixed(2)}; ${probs}; ${result.latencyMs}ms; via ${result.provider}).`;
   }
-  const fb = result.candidate ? ` Default: ${result.candidate.provider}.` : "";
-  return `No confident recommendation (${result.reason}). Choose yourself.${fb}`;
+  return `No confident recommendation (${result.reason}). No default applied — choose the agent yourself.`;
 }
 
 export default function contribute(server: PluginServerContext) {
@@ -108,14 +107,18 @@ export default function contribute(server: PluginServerContext) {
     if (!config.autoRoute) return;
 
     const result = await routeTask(task, config, { signal: ctx?.signal });
-    const decision = {
-      source: result.source,
-      provider: result.candidate?.provider ?? null,
-      ...(result.source === "model"
-        ? { candidate: result.candidate.id, model: result.candidate.model ?? null, confidence: result.confidence, judge: result.provider }
-        : { reason: result.reason }),
-      latencyMs: result.latencyMs,
-    };
+    const decision: Record<string, string | number | null> =
+      result.source === "model"
+        ? {
+            source: result.source,
+            provider: result.candidate.provider,
+            candidate: result.candidate.id,
+            model: result.candidate.model ?? null,
+            confidence: result.confidence,
+            judge: result.provider,
+            latencyMs: result.latencyMs,
+          }
+        : { source: result.source, provider: null, reason: result.reason, latencyMs: result.latencyMs };
     console.log(`[agent-router] ${JSON.stringify(decision)}`);
 
     // Fallback keeps the caller's own choice: never override on a non-confident answer.

@@ -71,7 +71,7 @@ paseo plugin reload agent-router
 ## 保证
 
 `routeTask` 不会抛错、不会超过超时:没配凭据、断网、HTTP 错误、返回格式不对、模型选 `other`、
-置信度低,一律回退成"不改动",只是创建智能体最多多等 `AGENT_ROUTER_TIMEOUT_MS`。
+置信度低,一律回退成"不改动",由调用方模型自己选,不附带默认候选;只是创建智能体最多多等 `AGENT_ROUTER_TIMEOUT_MS`。已保存设置但未勾选任何 profile 时同样返回空候选并回退。
 
 ## 测试
 
